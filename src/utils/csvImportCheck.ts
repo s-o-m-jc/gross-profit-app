@@ -16,7 +16,13 @@ import Papa from 'papaparse';
 import { PayrollRow, BillingRow, InvoicePrintRow, InvoiceListRow } from '../types';
 import { PAYROLL_TRANSPORT_COLUMNS } from '../config/payrollColumns';
 import { employerEmploymentInsuranceRate } from '../config/employmentInsuranceRates';
-import { WORKERS_COMP_RATES_IN_SOCIAL_INSURANCE, workersCompRate } from '../config/socialInsuranceCheck';
+import {
+  CSV_CHECK_CHILD_CONTRIBUTION_RATES,
+  CSV_CHECK_WORKERS_COMP_RATES,
+  PENSION_EMPLOYEE_RATE,
+  workersCompRate,
+} from '../config/socialInsuranceCheck';
+import { otherNonTaxableFromSecondSlot } from './payrollDisplay';
 import { parseInvoiceListCsv, applyMatsuyamaCsvRules } from './matsuyamaCsvImport';
 import { CompanyId, COMPANIES } from '../config/companies';
 import { MonthlyDataState, MonthlyCategory } from './monthlyData';
@@ -404,7 +410,9 @@ export function buildCsvImportPreview(
     }
   }
 
-  // 検算2: ②の社保負担額と、①から見込んだ額(本人の健保・介護・年金 + 会社の雇用保険 + 労災)。1人±2円を超えれば警告。
+  // 検算2: ②の社保負担額と、①から見込んだ額(本人の健保・介護・年金 + 会社の雇用保険 + 労災 + 子ども・子育て拠出金)。1人±2円を超えれば警告。
+  // ★2026-12-07(はまさんの決定): 大阪は労災0.3%と拠出金(標準報酬 × 0.34%、標準報酬は本人の厚生年金 ÷ 9.15%で推定)も見込む。
+  // 労災の対象は総支給額から「その他の非課税の支給」(大阪の46列目、健診代などの実費)を除いた額。率はconfig/socialInsuranceCheck.ts。
   // 四国は労災等の率が近似(0.2%)で1円単位では合わないため、確かめない(config/socialInsuranceCheck.ts)。
   if (billingRows && payrollRows && targetMonth && billingFile && billingHasSocialInsuranceColumn(billingFile.text)) {
     const label = '②の社保負担額と、①から見込んだ額(1人±2円)';
@@ -412,7 +420,8 @@ export function buildCsvImportPreview(
       checks.push({ label, ok: null, detail: '四国は労災等の率が近似値のため、確かめません。' });
     } else {
       const eiRate = employerEmploymentInsuranceRate(targetMonth);
-      const wcRate = workersCompRate(WORKERS_COMP_RATES_IN_SOCIAL_INSURANCE[selectedCompanyId], targetMonth);
+      const wcRate = workersCompRate(CSV_CHECK_WORKERS_COMP_RATES[selectedCompanyId], targetMonth);
+      const childRate = workersCompRate(CSV_CHECK_CHILD_CONTRIBUTION_RATES[selectedCompanyId], targetMonth);
       const billed = new Map<string, number>();
       billingRows.forEach((b) => billed.set(norm(b.staffNo), (billed.get(norm(b.staffNo)) || 0) + (b.socialInsuranceBilling || 0)));
       let off = 0;
@@ -423,18 +432,23 @@ export function buildCsvImportPreview(
         if (!p) return;
         const gross = p.paymentAmount || 0;
         const eiBase = p.employmentInsuranceBase && p.employmentInsuranceBase > 0 ? p.employmentInsuranceBase : gross;
+        const wcBase = gross - otherNonTaxableFromSecondSlot(selectedCompanyId, p);
+        const pensionStandard = Math.round((p.pensionInsurance || 0) / PENSION_EMPLOYEE_RATE);
         const expected =
           (p.healthInsurance || 0) +
           (p.nursingInsurance || 0) +
           (p.pensionInsurance || 0) +
           ((p.employmentInsurance || 0) > 0 ? Math.round(eiBase * eiRate) : 0) +
-          Math.round(gross * wcRate);
+          Math.round(wcBase * wcRate) +
+          Math.round(pensionStandard * childRate);
         billedTotal += v;
         expectedTotal += expected;
         if (Math.abs(v - expected) > 2) off++;
       });
       const ok = off === 0;
-      const rates = `雇用保険(会社) ${(eiRate * 100).toFixed(2)}%${wcRate ? `・労災 ${(wcRate * 100).toFixed(2)}%` : ''}`;
+      const rates = `雇用保険(会社) ${(eiRate * 100).toFixed(2)}%${wcRate ? `・労災 ${(wcRate * 100).toFixed(2)}%` : ''}${
+        childRate ? `・子ども・子育て拠出金 ${(childRate * 100).toFixed(2)}%` : ''
+      }`;
       checks.push({
         label,
         ok,

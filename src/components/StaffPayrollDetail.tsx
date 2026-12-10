@@ -164,6 +164,17 @@ function buildCategories(p: PayrollRow, override: PaidLeaveOverrideTotal): Categ
           hint: '非課税他３〜４合計、一覧の「通信費・非課税他」列に集計',
           value: yen(p.nonTaxableOtherAllowances),
         },
+        // ★2026-12-07追加(はまさんの決定): 大阪の46列目(2つ目の「交通費」の枠)は健診代などの実費で、交通費ではない。
+        // 表示の前に交通費から除いてこの欄に読み替えている(utils/payrollDisplay.ts)
+        ...(p.otherNonTaxablePayment
+          ? [
+              {
+                label: 'その他の非課税の支給',
+                hint: '健診代などの実費(大阪の46列目「交通費」の枠)。交通費ではない。一覧の「通信費・非課税他」列に集計',
+                value: yen(p.otherNonTaxablePayment),
+              },
+            ]
+          : []),
         // ★2026-09-09追加(運用者バグ報告「駐車場代が正しく取り込まれているのに画面に一切
         // 表示されない」): p.parkingFee(実列名「駐車場手当」/「駐車場代」/「駐車場」、
         // csvParser.ts参照)は総支給額・差引支給額の計算には既に正しく反映されていたが、
@@ -294,7 +305,7 @@ function computeSummary(p: PayrollRow, override: PaidLeaveOverrideTotal = { days
   // 交通費 (交通費1+2・交通費課税のみ。通信費・非課税他は下記の別項目に分離)
   const transportSummary = staffPaidTransport(p) + (p.transportTaxable ?? 0);
   // 通信費・非課税他 (交通費とは別カテゴリの非課税手当。以前は「交通費」に混入していた)
-  const otherNonTaxable = (p.commsAllowance ?? 0) + (p.nonTaxableOtherAllowances ?? 0);
+  const otherNonTaxable = (p.commsAllowance ?? 0) + (p.nonTaxableOtherAllowances ?? 0) + (p.otherNonTaxablePayment ?? 0);
   // 労働時間(合計) = 時間内時間・時間外時間・深夜内時間・深夜外時間・休日出時間・その他時間外(時間)の合算
   const totalWorkHours =
     (p.regularHours ?? 0) +

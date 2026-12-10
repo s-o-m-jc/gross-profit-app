@@ -15,3 +15,17 @@ export const PAYROLL_TRANSPORT_COLUMNS: Record<CompanyId, PayrollTransportColumn
   osaka: undefined,
   matsuyama: { first: ['交通費', '交通費1'], second: ['非課税他1', '交通費2'] },
 };
+
+/**
+ * ①の2つ目の交通費の枠(46列目、PayrollRow.transport2Amount)が交通費ではない拠点 (★2026-12-07追加、はまさんの決定)
+ *
+ * 大阪の給与計算書印刷CSVは、通勤の交通費を31列目「交通費」で払い、46列目の「交通費」の枠は健診代などの実費・立替金・寸志の
+ * 受け渡しに使っている(2026-10は4人・計21,530円、どれも交通費ではない)。画面ではこの枠の額を交通費ではなく
+ * 「その他の非課税の支給」として表示する。取込みの処理・保存するデータは変えず、表示の前に読み替える(utils/payrollDisplay.ts)。
+ * 松山は46列目「非課税他１」が交通費、四国は交通費1+2が支給交通費なので対象外。
+ */
+export const SECOND_TRANSPORT_SLOT_IS_OTHER_NON_TAXABLE: Record<CompanyId, boolean> = {
+  shikoku: false,
+  osaka: true,
+  matsuyama: false,
+};

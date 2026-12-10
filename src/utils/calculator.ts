@@ -480,7 +480,9 @@ export function calculateGrossProfit(
   billingsByStaffMonth.forEach((rows, k) => {
     const payroll = payrollMap.get(k);
     const reimbursed = rows.reduce((s, r) => s + (r.reimbursementAmount || 0), 0);
-    const shortfall = reimbursed - (payroll?.reimbursement || 0);
+    // ★2026-12-07: 大阪の交通費2の枠を「その他の非課税の支給」に読み替えた行(utils/payrollDisplay.ts)は、その枠の額が
+    // 既に交通費から除かれているので、その分は差し引かない(二重に除かない)
+    const shortfall = reimbursed - (payroll?.reimbursement || 0) - (payroll?.otherNonTaxablePayment || 0);
     if (payroll && shortfall > 0) transportPaidAsReimbursement.set(k, Math.min(shortfall, Math.max(0, payroll.salaryTransport || 0)));
   });
   billingsByStaffMonth.forEach((rows, k) => {

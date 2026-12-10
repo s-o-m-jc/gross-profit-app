@@ -18,6 +18,10 @@ export interface PayrollRow {
   // 大阪はこの枠を立替金・寸志・健診代・制服代の相殺などの受け渡しに使っている(見出しは2023-10だけ「健診立替金」)。
   // 請求書の非課税欄と同額なら、派遣先に請求してスタッフに支払った立替金(excelImport.ts markOsakaPassThroughReimbursements)
   transport2Amount?: number;
+  // ★2026-12-07追加(はまさんの決定): 交通費ではない非課税の支給(健診代などの実費)。保存しない表示用の値で、
+  // 大阪の交通費2の枠(46列目)を、画面に出す前に読み替えて入れる(utils/payrollDisplay.ts toDisplayPayrollRows)。
+  // 読み替えた行は、salaryTransport・paidTransportからこの額を除いてある。
+  otherNonTaxablePayment?: number;
   // ★2026-09-29追加: スタッフに支給した交通費(給与CSVの交通費1+交通費2)。salaryTransportと同じ値だが、
   // salaryTransportは表示用の分解(給与総額=支払−交通費、社保他小計=社保他+交通費)にも使われるため、
   // その分解を適用しない取込み元(四国の売上実績一覧表)でも支給交通費を保持できるよう別項目にしている。

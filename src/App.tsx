@@ -71,6 +71,7 @@ import { loadAppState, saveAppState } from './utils/persistence';
 import { buildEffectiveTransportExTaxRows } from './utils/transportExTaxDisplay';
 import { TRANSPORT_EX_TAX_DEFINITIONS } from './config/transportExTax';
 import { WORKERS_COMP_RATES_IN_SOCIAL_INSURANCE } from './config/socialInsuranceCheck';
+import { toDisplayPayrollRows } from './utils/payrollDisplay';
 import { SaveManager, fetchCompanyMonths } from './utils/saveSync';
 import { downloadBackupFile, parseBackupFile } from './utils/backupFile';
 import { useAuth, Profile } from './lib/AuthContext';
@@ -194,8 +195,10 @@ function buildFiscalSummaryForCompany(
   taxRate: number
 ) {
   const flat = flattenCompanyMonths(companyMonths);
+  // ★2026-12-07: 大阪の交通費2の枠を「その他の非課税の支給」に読み替える(画面の計算と同じ。utils/payrollDisplay.ts)
+  const payrollRows = toDisplayPayrollRows(companyId, flat.payrollRows);
   const results = calculateGrossProfit(
-    flat.payrollRows,
+    payrollRows,
     flat.billingRows,
     flat.invoiceRows,
     flat.retirementRows,
@@ -210,7 +213,7 @@ function buildFiscalSummaryForCompany(
   );
   const effectiveTransportExTaxRows = buildEffectiveTransportExTaxRows(companyMonths, results);
   return {
-    summary: calculateFiscalYearSummary(results, flat.payrollRows, fiscalYear, 12, effectiveTransportExTaxRows),
+    summary: calculateFiscalYearSummary(results, payrollRows, fiscalYear, 12, effectiveTransportExTaxRows),
     manualTransportExTaxMonths: effectiveTransportExTaxRows.filter((r) => r.source === 'manual').map((r) => r.targetMonth),
   };
 }
@@ -293,6 +296,9 @@ function AppShell({ profile, onSignOut }: AppShellProps) {
     referralFeeRows,
     transportExTaxOverrideRows,
   } = flattened;
+  // ★2026-12-07: 計算・表示に使う給与データ(大阪の交通費2の枠を「その他の非課税の支給」に読み替える。utils/payrollDisplay.ts)。
+  // 保存・CSV取込みの確認画面には読み替える前のpayrollRowsを使う。
+  const displayPayrollRows = useMemo(() => toDisplayPayrollRows(selectedCompanyId, payrollRows), [selectedCompanyId, payrollRows]);
 
   const [taxRate, setTaxRate] = useState<number>(defaultTaxRate);
   const [fiscalYear, setFiscalYear] = useState<string>(fiscalYearOptions[0].value);
@@ -752,7 +758,7 @@ function AppShell({ profile, onSignOut }: AppShellProps) {
   // 仕様書 v1.1 に基づく自動計算エンジン実行 (選択中の会社の全月のデータを対象)
   const calculatedResults = useMemo(() => {
     return calculateGrossProfit(
-      payrollRows,
+      displayPayrollRows,
       billingRows,
       invoiceRows,
       retirementRows,
@@ -766,7 +772,7 @@ function AppShell({ profile, onSignOut }: AppShellProps) {
       WORKERS_COMP_RATES_IN_SOCIAL_INSURANCE[selectedCompanyId]
     );
   }, [
-    payrollRows,
+    displayPayrollRows,
     billingRows,
     invoiceRows,
     retirementRows,
@@ -788,8 +794,8 @@ function AppShell({ profile, onSignOut }: AppShellProps) {
   // 決算期サマリー計算 (calculateFiscalYearSummary自身が、渡された全月のデータの中から
   // 選択中の決算期の12ヶ月分だけをtargetMonthで絞り込む。計算ロジック自体は変更していない)
   const fiscalSummary = useMemo(() => {
-    return calculateFiscalYearSummary(calculatedResults, payrollRows, fiscalYear, 12, effectiveTransportExTaxRows);
-  }, [calculatedResults, payrollRows, fiscalYear, effectiveTransportExTaxRows]);
+    return calculateFiscalYearSummary(calculatedResults, displayPayrollRows, fiscalYear, 12, effectiveTransportExTaxRows);
+  }, [calculatedResults, displayPayrollRows, fiscalYear, effectiveTransportExTaxRows]);
 
   // ★2026-10-09追加(はまさんの依頼「決算期集計はロールに関わらず全拠点分を閲覧できるように」):
   // 生データ(billingRows/payrollRows)は一切送らず、既にクライアント側で正しく計算済みの
@@ -830,8 +836,8 @@ function AppShell({ profile, onSignOut }: AppShellProps) {
     return `${parseInt(y, 10) - 1}-${m}`;
   }, [fiscalYear]);
   const previousFiscalSummary = useMemo(() => {
-    return calculateFiscalYearSummary(calculatedResults, payrollRows, previousFiscalYearStart, 12, effectiveTransportExTaxRows);
-  }, [calculatedResults, payrollRows, previousFiscalYearStart, effectiveTransportExTaxRows]);
+    return calculateFiscalYearSummary(calculatedResults, displayPayrollRows, previousFiscalYearStart, 12, effectiveTransportExTaxRows);
+  }, [calculatedResults, displayPayrollRows, previousFiscalYearStart, effectiveTransportExTaxRows]);
 
   // ★2026-09-20追加(はまさんのご要望「スタッフ人数・粗利率のグラフを直近3決算期分の折れ線で
   // 比較できるようにしてほしい」): 前々期(2年前)のサマリーも同じ考え方(既存関数の開始年月を
@@ -841,8 +847,8 @@ function AppShell({ profile, onSignOut }: AppShellProps) {
     return `${parseInt(y, 10) - 2}-${m}`;
   }, [fiscalYear]);
   const previousPreviousFiscalSummary = useMemo(() => {
-    return calculateFiscalYearSummary(calculatedResults, payrollRows, previousPreviousFiscalYearStart, 12, effectiveTransportExTaxRows);
-  }, [calculatedResults, payrollRows, previousPreviousFiscalYearStart, effectiveTransportExTaxRows]);
+    return calculateFiscalYearSummary(calculatedResults, displayPayrollRows, previousPreviousFiscalYearStart, 12, effectiveTransportExTaxRows);
+  }, [calculatedResults, displayPayrollRows, previousPreviousFiscalYearStart, effectiveTransportExTaxRows]);
 
   // ★2026-10-09追加(はまさんの依頼「決算期集計・グラフは、自拠点と同じ詳細度で全拠点を
   // 見られるようにしてほしい」): 決算期タブだけの独立した会社選択(fiscalViewCompanyId)。
@@ -1202,7 +1208,7 @@ function AppShell({ profile, onSignOut }: AppShellProps) {
         {/* タブ: スタッフ給与明細 (★2026-08-27新設、22章タスク1) */}
         {activeTab === 'staffPayroll' && (
           <StaffPayrollDetail
-            payrollRows={payrollRows}
+            payrollRows={displayPayrollRows}
             selectedMonth={selectedTargetMonth}
             onSelectedMonthChange={setSelectedTargetMonth}
             fiscalYearMonths={fiscalYearMonths}

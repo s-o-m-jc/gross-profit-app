@@ -33,3 +33,30 @@ export function workersCompRate(rates: WorkersCompRate[], targetMonth: string): 
   for (const r of rates) if (targetMonth >= r.from) rate = r.rate;
   return rate;
 }
+
+/**
+ * CSV取込み前の確認画面の検算(②の社保負担額と、①から見込んだ額)だけで使う率 (★2026-12-07追加、はまさんの決定)
+ *
+ * スタナビの②(出力オプション「社会保険料の～」「事業主負担額に労災保険～」付き)の社保負担額は、拠点によって中身が違う:
+ * - 大阪: 本人の健保・介護・年金 + 会社の雇用保険 + 労災0.3% + 子ども・子育て拠出金(厚生年金の標準報酬 × 0.34%)。
+ *   2026-09・10の②で確認(労災の対象は総支給額から46列目の実費(その他の非課税の支給)を除いた額。2026-09は32人全員、
+ *   2026-10は30人中29人が±2円以内。拠出金の率は0.36%では大半が40〜70円合わず、0.34%で合う)。
+ * - 松山: 拠出金は入っていない(2026-07の②で、拠出金なし・労災0.3%で84人全員が±2円以内)。労災の率は上のWORKERS_COMP_RATES_IN_SOCIAL_INSURANCE。
+ * - 四国: 確かめない(労災等の率が近似値のため)。
+ * 計算(雇保の表示・粗利)と、計算結果の社保差異アラート(calculator.ts、取込み済みのデータが対象)の率は変えない。
+ */
+export const CSV_CHECK_WORKERS_COMP_RATES: Record<CompanyId, WorkersCompRate[]> = {
+  osaka: [{ from: '2000-01', rate: 0.003 }],
+  shikoku: WORKERS_COMP_RATES_IN_SOCIAL_INSURANCE.shikoku,
+  matsuyama: WORKERS_COMP_RATES_IN_SOCIAL_INSURANCE.matsuyama,
+};
+
+/** 子ども・子育て拠出金の率(厚生年金の標準報酬月額に対する率、会社負担)。社保負担額に入っていない拠点は空 */
+export const CSV_CHECK_CHILD_CONTRIBUTION_RATES: Record<CompanyId, WorkersCompRate[]> = {
+  osaka: [{ from: '2000-01', rate: 0.0034 }],
+  shikoku: [],
+  matsuyama: [],
+};
+
+/** 厚生年金の本人負担の率(標準報酬月額の推定に使う: 標準報酬 ≒ 本人の厚生年金 ÷ 9.15%) */
+export const PENSION_EMPLOYEE_RATE = 0.0915;
