@@ -15,7 +15,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { UploadCloud, FilePlus, Download, CheckCircle, AlertTriangle, XCircle, Undo2, X, ClipboardCheck } from 'lucide-react';
 import { SAMPLE_PAYROLL_CSV, SAMPLE_BILLING_CSV, SAMPLE_INVOICE_PRINT_CSV, SAMPLE_INVOICE_LIST_CSV } from '../utils/sampleData';
-import { PayrollRow, BillingRow, InvoicePrintRow } from '../types';
+import { PayrollRow, BillingRow, InvoicePrintRow, ReferralFeeRow } from '../types';
 import { CompanyId, COMPANIES } from '../config/companies';
 import { MonthlyDataState } from '../utils/monthlyData';
 import {
@@ -32,6 +32,9 @@ export interface CsvBatchImport {
   payrollRows?: PayrollRow[];
   billingRows?: BillingRow[];
   invoiceRows?: InvoicePrintRow[];
+  /** ★2026-12-10: ②の紹介手数料の行から登録する紹介手数料(四国)。配列があれば、その月のCSVで登録したものを置き換える */
+  referralFeeRows?: ReferralFeeRow[];
+  targetMonth?: string;
 }
 
 interface CsvUploaderProps {
@@ -114,8 +117,9 @@ export const CsvUploader: React.FC<CsvUploaderProps> = ({
   };
 
   const preview: CsvImportPreview | null = useMemo(
-    () => (pending.length > 0 ? buildCsvImportPreview(pending, selectedCompanyId, getMonthState) : null),
-    [pending, selectedCompanyId, getMonthState]
+    // 登録済みの全月の給与・請求の氏名は、②の紹介手数料の行のスタッフ番号を氏名で引くのに使う
+    () => (pending.length > 0 ? buildCsvImportPreview(pending, selectedCompanyId, getMonthState, [...payrollRows, ...billingRows]) : null),
+    [pending, selectedCompanyId, getMonthState, payrollRows, billingRows]
   );
 
   const allChecked = !!preview && preview.confirmations.every((c) => checked[c.id]);

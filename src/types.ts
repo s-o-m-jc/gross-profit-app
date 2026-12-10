@@ -250,6 +250,9 @@ export interface ReferralFeeRow {
   staffNo: string;             // スタッフNo
   amount: number;              // 紹介手数料額 (毎月分)
   memo?: string;                // 備考
+  // ★2026-12-10追加: CSV取込み前の確認画面で、②の紹介手数料の行から登録したものは'csv'(utils/csvImportRules.ts)。
+  // 同じ月を取り込み直すと、'csv'のものだけ置き換わる(手入力のものは残る。App.tsx handleCsvBatchImport)
+  importSource?: 'csv';
 }
 
 // 休業分補償データレコード (手入力・売上側。派遣先都合等による休業期間の売上補償を派遣売上に加算する)

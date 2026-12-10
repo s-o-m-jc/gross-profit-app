@@ -611,6 +611,13 @@ function AppShell({ profile, onSignOut }: AppShellProps) {
         months = mergeGroupedRowsIntoCompanyMonths(months, 'billingRows', groupByTargetMonth(marked));
       }
       if (rows.invoiceRows) months = mergeGroupedRowsIntoCompanyMonths(months, 'invoiceRows', groupByTargetMonth(rows.invoiceRows));
+      // ★2026-12-10: ②の紹介手数料の行から登録する紹介手数料(四国)。その月にCSVで登録したものだけを置き換え、手入力のものは残す
+      // (同じ月を取り込み直しても二重にならない。types.ts ReferralFeeRow.importSource)
+      if (rows.referralFeeRows && rows.targetMonth) {
+        const month = rows.targetMonth;
+        const kept = (months[month]?.referralFeeRows || []).filter((r) => r.importSource !== 'csv');
+        months = mergeGroupedRowsIntoCompanyMonths(months, 'referralFeeRows', new Map([[month, [...kept, ...rows.referralFeeRows]]]));
+      }
       return { ...prev, [selectedCompanyId]: months };
     });
   };

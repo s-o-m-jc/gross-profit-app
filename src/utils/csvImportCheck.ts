@@ -13,7 +13,8 @@
  *   松山は8桁で3から始まる(3000…)、四国はスタッフ番号が6桁以下(請求Noは8桁で1から始まる、例: 10031190)。
  */
 import Papa from 'papaparse';
-import { PayrollRow, BillingRow, InvoicePrintRow, InvoiceListRow } from '../types';
+import { PayrollRow, BillingRow, InvoicePrintRow, InvoiceListRow, ReferralFeeRow } from '../types';
+import { extractCsvReferralFees, markReimbursementsByPayroll, KnownStaff } from './csvImportRules';
 import { PAYROLL_TRANSPORT_COLUMNS } from '../config/payrollColumns';
 import { employerEmploymentInsuranceRate } from '../config/employmentInsuranceRates';
 import { CSV_CHECK_CHILD_CONTRIBUTION_RATES, CSV_CHECK_WORKERS_COMP_RATES, workersCompRate } from '../config/socialInsuranceCheck';
@@ -183,7 +184,14 @@ export interface CsvImportPreview {
   blockers: string[];
   warnings: string[];
   confirmations: { id: string; label: string }[];
-  rows: { payrollRows?: PayrollRow[]; billingRows?: BillingRow[]; invoiceRows?: InvoicePrintRow[] };
+  rows: {
+    payrollRows?: PayrollRow[];
+    billingRows?: BillingRow[];
+    invoiceRows?: InvoicePrintRow[];
+    /** ★2026-12-10: ②の紹介手数料の行から登録する紹介手数料(四国。②を選んだときは空でも配列。取り込み直しで置き換えるため) */
+    referralFeeRows?: ReferralFeeRow[];
+    targetMonth?: string;
+  };
 }
 
 const companyName = (id: CompanyId) => COMPANIES.find((c) => c.id === id)?.name ?? id;
@@ -192,11 +200,13 @@ const unique = <T,>(xs: T[]) => [...new Set(xs)];
 /**
  * 選んだCSV(①②は1つずつ、③は複数)から、確認画面の内容を作る。
  * @param getMonthState 登録済みの月のデータ(選んでいる会社)。無ければundefined
+ * @param knownStaff 登録済みの全月の給与・請求のスタッフ番号と氏名(紹介手数料の行のスタッフ番号を氏名で引くのに使う)
  */
 export function buildCsvImportPreview(
   files: PendingCsvFile[],
   selectedCompanyId: CompanyId,
-  getMonthState: (month: string) => MonthlyDataState | undefined
+  getMonthState: (month: string) => MonthlyDataState | undefined,
+  knownStaff: KnownStaff[] = []
 ): CsvImportPreview {
   const blockers: string[] = [];
   const warnings: string[] = [];
@@ -490,6 +500,33 @@ export function buildCsvImportPreview(
     warnings.push(...r.warnings);
   }
 
+  // ★2026-12-10(はまさんの決定): 四国の規則(utils/csvImportRules.ts)。立替金は①の立替金と同じ額の③の非課税、紹介手数料は②の紹介手数料の行
+  let referralFeeRows: ReferralFeeRow[] | undefined;
+  if (selectedCompanyId === 'shikoku') {
+    if (outInvoiceRows && payrollRows) {
+      const r = markReimbursementsByPayroll(outInvoiceRows, payrollRows);
+      outInvoiceRows = r.invoiceRows;
+      if (r.marked.length > 0) {
+        notes.push(
+          `①の立替金と同じ額が③の非課税にある${r.marked.length}人(計${r.marked.reduce((s, m) => s + m.amount, 0).toLocaleString()}円)を立替金とみなし、売上・支払の両方から除きます(粗利は変わりません)。`
+        );
+      }
+    }
+    if (billingFile && targetMonth) {
+      const known: KnownStaff[] = [...knownStaff, ...(payrollRows ?? []), ...(billingRows ?? [])];
+      const r = extractCsvReferralFees(
+        billingFile.text,
+        invoiceFiles.map((x) => x.text),
+        targetMonth,
+        known,
+        getMonthState(targetMonth)?.referralFeeRows ?? []
+      );
+      referralFeeRows = r.rows;
+      notes.push(...r.notes);
+      warnings.push(...r.warnings);
+    }
+  }
+
   // ファイル名の年月は確かめにだけ使う
   if (targetMonth) {
     summaries
@@ -545,6 +582,12 @@ export function buildCsvImportPreview(
     confirmations,
     checks,
     notes,
-    rows: { payrollRows: withMonth(payrollRows), billingRows: withMonth(outBillingRows), invoiceRows: withMonth(outInvoiceRows) },
+    rows: {
+      payrollRows: withMonth(payrollRows),
+      billingRows: withMonth(outBillingRows),
+      invoiceRows: withMonth(outInvoiceRows),
+      referralFeeRows,
+      targetMonth,
+    },
   };
 }
