@@ -16,13 +16,8 @@ import Papa from 'papaparse';
 import { PayrollRow, BillingRow, InvoicePrintRow, InvoiceListRow } from '../types';
 import { PAYROLL_TRANSPORT_COLUMNS } from '../config/payrollColumns';
 import { employerEmploymentInsuranceRate } from '../config/employmentInsuranceRates';
-import {
-  CSV_CHECK_CHILD_CONTRIBUTION_RATES,
-  CSV_CHECK_WORKERS_COMP_RATES,
-  PENSION_EMPLOYEE_RATE,
-  workersCompRate,
-} from '../config/socialInsuranceCheck';
-import { otherNonTaxableFromSecondSlot } from './payrollDisplay';
+import { CSV_CHECK_CHILD_CONTRIBUTION_RATES, CSV_CHECK_WORKERS_COMP_RATES, workersCompRate } from '../config/socialInsuranceCheck';
+import { expectCsvSocialInsurance } from './socialInsuranceExpected';
 import { parseInvoiceListCsv, applyMatsuyamaCsvRules } from './matsuyamaCsvImport';
 import { CompanyId, COMPANIES } from '../config/companies';
 import { MonthlyDataState, MonthlyCategory } from './monthlyData';
@@ -430,17 +425,8 @@ export function buildCsvImportPreview(
       billed.forEach((v, staff) => {
         const p = grossByStaff.get(staff);
         if (!p) return;
-        const gross = p.paymentAmount || 0;
-        const eiBase = p.employmentInsuranceBase && p.employmentInsuranceBase > 0 ? p.employmentInsuranceBase : gross;
-        const wcBase = gross - otherNonTaxableFromSecondSlot(selectedCompanyId, p);
-        const pensionStandard = Math.round((p.pensionInsurance || 0) / PENSION_EMPLOYEE_RATE);
-        const expected =
-          (p.healthInsurance || 0) +
-          (p.nursingInsurance || 0) +
-          (p.pensionInsurance || 0) +
-          ((p.employmentInsurance || 0) > 0 ? Math.round(eiBase * eiRate) : 0) +
-          Math.round(wcBase * wcRate) +
-          Math.round(pensionStandard * childRate);
+        // 式はutils/socialInsuranceExpected.ts(CSVで取り込んだ月の社保差異アラートと同じ)
+        const { expected } = expectCsvSocialInsurance(selectedCompanyId, p, targetMonth);
         billedTotal += v;
         expectedTotal += expected;
         if (Math.abs(v - expected) > 2) off++;

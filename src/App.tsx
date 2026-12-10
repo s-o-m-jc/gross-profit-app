@@ -209,7 +209,8 @@ function buildFiscalSummaryForCompany(
     flat.personInChargeRows,
     flat.referralFeeRows,
     TRANSPORT_EX_TAX_DEFINITIONS[companyId].transportExTaxSource,
-    WORKERS_COMP_RATES_IN_SOCIAL_INSURANCE[companyId]
+    WORKERS_COMP_RATES_IN_SOCIAL_INSURANCE[companyId],
+    companyId
   );
   const effectiveTransportExTaxRows = buildEffectiveTransportExTaxRows(companyMonths, results);
   return {
@@ -604,7 +605,11 @@ function AppShell({ profile, onSignOut }: AppShellProps) {
     setMonthlyData((prev) => {
       let months = prev[selectedCompanyId];
       if (rows.payrollRows) months = mergeGroupedRowsIntoCompanyMonths(months, 'payrollRows', groupByTargetMonth(rows.payrollRows));
-      if (rows.billingRows) months = mergeGroupedRowsIntoCompanyMonths(months, 'billingRows', groupByTargetMonth(rows.billingRows));
+      // ★2026-12-10: 確認画面から取り込んだ請求行に印を付ける(社保差異アラートの式を、Excelで取り込んだ月と分けるため。types.ts BillingRow.importSource)
+      if (rows.billingRows) {
+        const marked = rows.billingRows.map((b) => ({ ...b, importSource: 'csv' as const }));
+        months = mergeGroupedRowsIntoCompanyMonths(months, 'billingRows', groupByTargetMonth(marked));
+      }
       if (rows.invoiceRows) months = mergeGroupedRowsIntoCompanyMonths(months, 'invoiceRows', groupByTargetMonth(rows.invoiceRows));
       return { ...prev, [selectedCompanyId]: months };
     });
@@ -769,7 +774,8 @@ function AppShell({ profile, onSignOut }: AppShellProps) {
       personInChargeRows,
       referralFeeRows,
       TRANSPORT_EX_TAX_DEFINITIONS[selectedCompanyId].transportExTaxSource,
-      WORKERS_COMP_RATES_IN_SOCIAL_INSURANCE[selectedCompanyId]
+      WORKERS_COMP_RATES_IN_SOCIAL_INSURANCE[selectedCompanyId],
+      selectedCompanyId
     );
   }, [
     displayPayrollRows,

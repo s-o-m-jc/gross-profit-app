@@ -12,6 +12,8 @@
 import { employerEmploymentInsuranceRate } from '../config/employmentInsuranceRates';
 import { buildStaffReadingMap } from './staffReading';
 import { WorkersCompRate, workersCompRate } from '../config/socialInsuranceCheck';
+import type { CompanyId } from '../config/companies';
+import { expectCsvSocialInsurance } from './socialInsuranceExpected';
 import {
   PayrollRow,
   BillingRow,
@@ -260,7 +262,10 @@ export function calculateGrossProfit(
   transportExTaxSource: 'billing' | 'payroll' = 'billing',
   // ★2026-10-01追加: 社保負担額の検算で、請求側の社保負担額に含まれる労災保険の率(松山のみ。
   // config/socialInsuranceCheck.ts)。
-  workersCompRates: WorkersCompRate[] = []
+  workersCompRates: WorkersCompRate[] = [],
+  // ★2026-12-10追加: 会社。CSVの確認画面から取り込んだ月(BillingRow.importSource==='csv')の社保差異アラートを、
+  // 確認画面の検算と同じ式(utils/socialInsuranceExpected.ts)で見込むのに使う。未指定ならすべて今までの式
+  companyId?: CompanyId
 ): GrossProfitResult[] {
   // 退職金データのマップ作成 キー: `${targetMonth}_${staffNo}`
   const retirementMap = new Map<string, number>();
@@ -446,6 +451,8 @@ export function calculateGrossProfit(
     staffMonthTransportTotal.set(k, (staffMonthTransportTotal.get(k) || 0) + (b.billingTransport || 0));
   });
   const staffMonthCheckedKeys = new Set<string>();
+  // ★2026-12-10追加(はまさんの決定): CSVの確認画面から取り込んだスタッフ×月(請求行に印がある)。社保差異アラートの式を分ける
+  const csvImportedStaffMonths = new Set(billings.filter((b) => b.importSource === 'csv').map((b) => `${b.targetMonth}_${b.staffNo}`));
   // 交通費を請求する契約(スタッフ×派遣先で、いずれかの月に請求交通費がある)。一度も請求していない契約は、
   // 交通費を派遣先に請求せず自社負担のみとする契約(給与側では実際に本人へ交通費を支払う。2026-10-08、
   // はまさん確認済み: 単価に込みにしているわけではなく、契約条件としてもとから存在する正常な組み合わせ)
@@ -685,13 +692,26 @@ export function calculateGrossProfit(
       // 大阪・松山の実データでこの式と1円以内で一致しない差は、保険料の控除月のずれ(入社月分の翌月控除、給与が
       // 少なく控除できない月など)や本人分の未控除で、元データ同士の食い違いとして確認が必要なもの。
       if (isFirstRowOfStaffMonth) {
-        const employerEi = calcEmployerEmploymentInsurance(payroll.paymentAmount, payroll.paymentAmount, Infinity, payroll, billing.targetMonth);
+        // ★2026-12-10(はまさんの決定): CSVの確認画面から取り込んだ月(大阪・松山)は、確認画面の検算と同じ式
+        // (utils/socialInsuranceExpected.ts。大阪は労災0.3%(46列目の実費を除く)と子ども・子育て拠出金を含む)。
+        // Excelで取り込んだ月(印が無い)は今までの式のまま。四国は確認画面でも確かめないので今までの式。
+        const csvExpectation =
+          companyId && companyId !== 'shikoku' && csvImportedStaffMonths.has(key)
+            ? expectCsvSocialInsurance(companyId, payroll, billing.targetMonth)
+            : null;
+        const employerEi = csvExpectation
+          ? csvExpectation.employerEi
+          : calcEmployerEmploymentInsurance(payroll.paymentAmount, payroll.paymentAmount, Infinity, payroll, billing.targetMonth);
         // 四国の売上実績一覧表由来の給与データは社保に会社負担(社保他)がそのまま入っているため労災等を足さない
         const socialIsEmployerTotal = !!payroll.remarks?.startsWith('過去実績Excel(売上実績一覧表)');
-        const workersComp = socialIsEmployerTotal
+        const workersComp = csvExpectation
+          ? csvExpectation.workersComp + csvExpectation.childContribution
+          : socialIsEmployerTotal
           ? 0
           : Math.round(payroll.paymentAmount * workersCompRate(workersCompRates, billing.targetMonth));
-        const personalHealthPension = payroll.socialInsurance - (payroll.employmentInsurance || 0);
+        const personalHealthPension = csvExpectation
+          ? csvExpectation.personalHealthPension
+          : payroll.socialInsurance - (payroll.employmentInsurance || 0);
         const expected = personalHealthPension + employerEi + workersComp;
         const billedTotal = staffMonthSocialTotal.get(key) || 0;
         const diff = billedTotal - expected;
@@ -700,7 +720,7 @@ export function calculateGrossProfit(
           alerts.push({
             type: 'SOCIAL_INSURANCE_MISMATCH',
             severity: 'info',
-            message: `社保負担額の差異: 請求の社保負担額${contracts > 1 ? `(同月${contracts}契約の合計)` : ''} ¥${billedTotal.toLocaleString()} / 給与から見込んだ会社負担 ¥${expected.toLocaleString()}（本人の健保・介護・年金 ¥${personalHealthPension.toLocaleString()} + 会社の雇用保険 ¥${employerEi.toLocaleString()}${workersComp ? ` + 労災等 ¥${workersComp.toLocaleString()}` : ''}）、差額 ¥${diff.toLocaleString()}。保険料の控除月のずれ・本人分の未控除などを要確認。`,
+            message: `社保負担額の差異: 請求の社保負担額${contracts > 1 ? `(同月${contracts}契約の合計)` : ''} ¥${billedTotal.toLocaleString()} / 給与から見込んだ会社負担 ¥${expected.toLocaleString()}（本人の健保・介護・年金 ¥${personalHealthPension.toLocaleString()} + 会社の雇用保険 ¥${employerEi.toLocaleString()}${workersComp ? ` + ${csvExpectation?.childContribution ? '労災・子ども・子育て拠出金' : '労災等'} ¥${workersComp.toLocaleString()}` : ''}）、差額 ¥${diff.toLocaleString()}。保険料の控除月のずれ・本人分の未控除などを要確認。`,
           });
         }
       }

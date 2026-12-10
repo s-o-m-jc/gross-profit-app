@@ -63,3 +63,26 @@ test('大阪: 交通費2の枠で払った立替金(土井さんの形)を、読
   assert.equal(r.salaryTransport, 21080); // 本当の交通費だけ(読み替え前と同じ)
   assert.equal(r.paymentAmount - r.salaryTransport - r.parkingFee, 272500);
 });
+
+// ★2026-12-10: 社保差異アラートの式を取り込み方で分ける。CSVの確認画面から取り込んだ月(請求行に印)は確認画面の検算と同じ式
+test('社保差異: CSVで取り込んだ月は労災・拠出金を見込み(アラートなし)、印の無い月(Excel)は今までの式(アラートあり)', () => {
+  // 2026-10の実データの形(下元さん): 46列目に実費5,380円。②の社保負担額31,984 = 10,360+18,300+1,954+690+680
+  const raw = payroll({
+    paymentAmount: 235280,
+    salaryTransport: 5380,
+    transport2Amount: 5380,
+    employmentInsuranceBase: 229900,
+    healthInsurance: 10360,
+    pensionInsurance: 18300,
+    employmentInsurance: 1149,
+    socialInsurance: 29809,
+  });
+  const rows = toDisplayPayrollRows('osaka', [raw]);
+  const social = (b: BillingRow, companyId?: 'osaka') =>
+    calculateGrossProfit(rows, [b], [], [], 0.1, [], [], [], [], [], 'billing', [], companyId)[0].alerts.filter(
+      (a) => a.type === 'SOCIAL_INSURANCE_MISMATCH'
+    );
+  assert.equal(social(billing({ importSource: 'csv' }), 'osaka').length, 0);
+  assert.equal(social(billing(), 'osaka').length, 1); // 印が無ければExcelとみなし今までの式(差額1,370円)
+  assert.equal(social(billing({ importSource: 'csv' })).length, 1); // 会社の指定が無ければ今までの式
+});

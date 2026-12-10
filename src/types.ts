@@ -142,6 +142,10 @@ export interface BillingRow {
   // ★2026-11-12追加(はまさんの決定「立替金は売上に含めない」): 請求額・支払額の両方に含まれている立替金(派遣先に請求し、
   // スタッフに支給したもの。nonTaxableAmountの内数)。calculator.tsで売上・支払の両方から除く(粗利は変わらない)。
   reimbursementAmount?: number;
+  // ★2026-12-10追加(はまさんの決定): 取り込み方の印。CSV取込み前の確認画面(①②③。②に社保負担額の列があるものだけ取り込める)から
+  // 取り込んだ請求行は'csv'(App.tsx handleCsvBatchImport)。印が無い行(過去実績Excel取込み・それより前の取込み)は「Excel」とみなす。
+  // 社保差異アラートの式を分けるのに使う(calculator.ts。'csv'の月は確認画面の検算と同じ式、utils/socialInsuranceExpected.ts)。
+  importSource?: 'csv';
   workHours: number;           // 請求稼働時間 (このCSVには存在しないことが多く0になりうる)
   unitPrice: number;           // 契約時間単価 (同上、0になりうる)
   // ★2026-10-06: 松山も請求支払一覧の副表の「支給単価」をpayUnitPriceに持つ(excelImport.ts applyMatsuyamaUnitPrices)。
