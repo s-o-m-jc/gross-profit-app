@@ -150,6 +150,9 @@ export interface BillingRow {
   // その請求書の行に課税額の比で分けたもの(utils/invoiceTax.ts)。あれば税込額 = 請求額(立替金を除く) + この額(calculator.ts)。
   // 無い行(過去実績Excel取込みの月)は今までどおり行ごとの換算(toIncTax)
   consumptionTax?: number;
+  // ★2026-12-15追加: 締め日が月末でない取引先の請求を、Excelと同じく暦月(1日〜末日)の額にした行の、元の②の請求額(締め日の期間の額)。
+  // あれば billingAmountExTax は暦月の額(utils/calendarMonthBilling.ts、設定は config/calendarMonthBilling.ts)。計算には使わない(確かめ用)
+  calendarMonthOriginalAmount?: number;
   workHours: number;           // 請求稼働時間 (このCSVには存在しないことが多く0になりうる)
   unitPrice: number;           // 契約時間単価 (同上、0になりうる)
   // ★2026-10-06: 松山も請求支払一覧の副表の「支給単価」をpayUnitPriceに持つ(excelImport.ts applyMatsuyamaUnitPrices)。

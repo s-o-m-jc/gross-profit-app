@@ -31,16 +31,25 @@ export interface InvoiceTaxResult {
   missingBillingNos: string[];
 }
 
-export function applyInvoiceConsumptionTax(billingRows: BillingRow[], invoiceRows: InvoicePrintRow[], taxRate = 0.1): InvoiceTaxResult {
+/**
+ * @param skip 請求書ごとの計算から外す行(暦月の額にした行。消費税はcalendarMonthBilling.tsが行ごとに付ける)。外した行の受注番号の③の非課税も除く
+ */
+export function applyInvoiceConsumptionTax(
+  billingRows: BillingRow[],
+  invoiceRows: InvoicePrintRow[],
+  taxRate = 0.1,
+  skip: (b: BillingRow) => boolean = () => false
+): InvoiceTaxResult {
   const invoicesByNo = new Map<string, InvoicePrintRow[]>();
   invoiceRows.forEach((i) => {
     const no = norm(i.billingNo);
     if (no) invoicesByNo.set(no, [...(invoicesByNo.get(no) || []), i]);
   });
   const rowsByNo = new Map<string, number[]>();
+  const skippedOrders = new Set(billingRows.filter(skip).map((b) => norm(b.orderNo)).filter(Boolean));
   billingRows.forEach((b, i) => {
     const no = norm(b.billingNo);
-    if (no) rowsByNo.set(no, [...(rowsByNo.get(no) || []), i]);
+    if (no && !skip(b)) rowsByNo.set(no, [...(rowsByNo.get(no) || []), i]);
   });
 
   const out = billingRows.map((b) => ({ ...b }));
@@ -48,7 +57,7 @@ export function applyInvoiceConsumptionTax(billingRows: BillingRow[], invoiceRow
   let totalTax = 0;
   const missingBillingNos: string[] = [];
   rowsByNo.forEach((idxs, no) => {
-    const invs = invoicesByNo.get(no);
+    const invs = invoicesByNo.get(no)?.filter((i) => !(i.orderNo && skippedOrders.has(norm(i.orderNo))));
     if (!invs) {
       if (idxs.some((i) => (out[i].billingAmountExTax || 0) !== 0)) missingBillingNos.push(no);
       return;

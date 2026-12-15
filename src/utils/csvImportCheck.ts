@@ -22,6 +22,7 @@ import { expectCsvSocialInsurance } from './socialInsuranceExpected';
 import { applyMatsuyamaCsvRules } from './matsuyamaCsvImport';
 import { applyInvoiceConsumptionTax } from './invoiceTax';
 import { applyCsvImportAdjustments } from './csvImportAdjustments';
+import { applyCalendarMonthBilling } from './calendarMonthBilling';
 import { CompanyId, COMPANIES } from '../config/companies';
 import { MonthlyDataState, MonthlyCategory } from './monthlyData';
 import {
@@ -496,8 +497,25 @@ export function buildCsvImportPreview(
 
   // ★2026-12-15(はまさんの決定): 消費税は請求書(請求番号)ごとに「(②の請求額 − ③の非課税) × 10%の切り捨て」で出し、その請求書の行に課税額の比で分ける
   // (3拠点とも。utils/invoiceTax.ts)。スタナビの請求書の実際の消費税とのずれは許容する
+  // ★2026-12-15(はまさんの決定「Excelが正」): 締め日が月末でない取引先のうち、経理が毎月暦月の額に直していた取引先(config/calendarMonthBilling.ts)は、
+  // ①の時間 × ③の単価 + ③の交通費で暦月の額にする。扱いが決まっていない締め日の取引先は警告する(utils/calendarMonthBilling.ts)
+  let calendarRows = new Set<BillingRow>();
+  if (outBillingRows && outInvoiceRows && payrollRows && targetMonth) {
+    const nonMonthEndOrderNos = new Set(
+      invoiceFiles
+        .filter((f) => !/末/.test(closingFromFileName(f.fileName)))
+        .flatMap((f) => parseInvoicePrintCsv(f.text, f.fileName).map((i) => norm(i.orderNo)))
+        .filter(Boolean)
+    );
+    const r = applyCalendarMonthBilling(selectedCompanyId, targetMonth, payrollRows, outBillingRows, outInvoiceRows, nonMonthEndOrderNos);
+    outBillingRows = r.billingRows;
+    calendarRows = r.adjustedRows;
+    notes.push(...r.notes);
+    warnings.push(...r.warnings);
+  }
+
   if (outBillingRows && outInvoiceRows) {
-    const r = applyInvoiceConsumptionTax(outBillingRows, outInvoiceRows);
+    const r = applyInvoiceConsumptionTax(outBillingRows, outInvoiceRows, 0.1, (b) => calendarRows.has(b));
     outBillingRows = r.billingRows;
     notes.push(
       `税込額は、請求書ごとに「(②の請求額 − ③の非課税) × 10%の切り捨て」で出した消費税を、その請求書の行に課税額の比で分けて出します(${r.invoiceCount}枚・消費税 ¥${r.totalTax.toLocaleString()})。`
