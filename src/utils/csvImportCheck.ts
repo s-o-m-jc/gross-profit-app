@@ -21,6 +21,7 @@ import { CSV_CHECK_CHILD_CONTRIBUTION_RATES, CSV_CHECK_WORKERS_COMP_RATES, worke
 import { expectCsvSocialInsurance } from './socialInsuranceExpected';
 import { applyMatsuyamaCsvRules } from './matsuyamaCsvImport';
 import { applyInvoiceConsumptionTax } from './invoiceTax';
+import { applyCsvImportAdjustments } from './csvImportAdjustments';
 import { CompanyId, COMPANIES } from '../config/companies';
 import { MonthlyDataState, MonthlyCategory } from './monthlyData';
 import {
@@ -440,11 +441,21 @@ export function buildCsvImportPreview(
     }
   }
 
-  // 松山の規則(交通費・2行のまとめ・立替金。utils/matsuyamaCsvImport.ts)
   let outBillingRows = billingRows;
   let outInvoiceRows = invoiceRows;
-  if (selectedCompanyId === 'matsuyama' && billingRows && invoiceRows) {
-    const r = applyMatsuyamaCsvRules(payrollRows ?? [], billingRows, invoiceRows);
+  // ★2026-12-15(はまさんの承認): 特定の月だけの調整(config/csvImportAdjustments.ts。電通プロモーションの2026-07・08の内税の交通費など)。
+  // 拠点の規則(立替金の判定など)より先に当てる(非課税の額を使う規則が、内税の交通費を立替金などと取り違えないため)
+  if (billingRows && invoiceRows && targetMonth) {
+    const r = applyCsvImportAdjustments(selectedCompanyId, targetMonth, billingRows, invoiceRows);
+    outBillingRows = r.billingRows;
+    outInvoiceRows = r.invoiceRows;
+    notes.push(...r.notes);
+    warnings.push(...r.warnings);
+  }
+
+  // 松山の規則(交通費・2行のまとめ・立替金。utils/matsuyamaCsvImport.ts)
+  if (selectedCompanyId === 'matsuyama' && outBillingRows && outInvoiceRows) {
+    const r = applyMatsuyamaCsvRules(payrollRows ?? [], outBillingRows, outInvoiceRows);
     outBillingRows = r.billingRows;
     outInvoiceRows = r.invoiceRows;
     if (r.mergedGroups.length > 0) {
@@ -483,13 +494,13 @@ export function buildCsvImportPreview(
     }
   }
 
-  // ★2026-12-15(はまさんの決定): 消費税は③の請求書(請求番号)ごとに「(小計 − 非課税) × 10%の切り捨て」で出し、その請求書の行に課税額の比で分ける
+  // ★2026-12-15(はまさんの決定): 消費税は請求書(請求番号)ごとに「(②の請求額 − ③の非課税) × 10%の切り捨て」で出し、その請求書の行に課税額の比で分ける
   // (3拠点とも。utils/invoiceTax.ts)。スタナビの請求書の実際の消費税とのずれは許容する
   if (outBillingRows && outInvoiceRows) {
     const r = applyInvoiceConsumptionTax(outBillingRows, outInvoiceRows);
     outBillingRows = r.billingRows;
     notes.push(
-      `税込額は、③の請求書ごとに「(小計 − 非課税) × 10%の切り捨て」で出した消費税を、その請求書の行に課税額の比で分けて出します(${r.invoiceCount}枚・消費税 ¥${r.totalTax.toLocaleString()})。`
+      `税込額は、請求書ごとに「(②の請求額 − ③の非課税) × 10%の切り捨て」で出した消費税を、その請求書の行に課税額の比で分けて出します(${r.invoiceCount}枚・消費税 ¥${r.totalTax.toLocaleString()})。`
     );
     if (r.missingBillingNos.length > 0) {
       warnings.push(

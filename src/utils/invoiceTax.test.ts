@@ -101,3 +101,11 @@ test('計算: 同じ契約の重複行をまとめるとき、消費税も合計
   const legacy = plain.map((r, i) => ({ ...r, billingAmountIncTax: i === 0 ? 1099 : 2199 }));
   assert.equal(calculateGrossProfit([], legacy)[0].billingAmountIncTax, 3298);
 });
+
+test('★2026-12-15 案A: 消費税は②の請求額(−③の非課税)を元にする。③の小計に税込で入った内税の交通費に、もう一度税を掛けない', () => {
+  // 四国2026-07 請求No …5697 の形: ③の小計は内税の交通費の消費税分だけ②より多い。スタナビの請求一覧の消費税は②を元にした額
+  const billings = [bill({ billingAmountExTax: 1648481 })];
+  const invoices = [inv({ subtotal: 1650581, nonTaxableAmount: -300 })];
+  const r = applyInvoiceConsumptionTax(billings, invoices);
+  assert.equal(r.billingRows[0].consumptionTax, 164878);
+});

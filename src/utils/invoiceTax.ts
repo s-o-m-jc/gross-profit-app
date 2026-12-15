@@ -2,11 +2,14 @@
  * 派遣事業 粗利・経理管理システム
  * CSV取込みの消費税(請求書ごと) (★2026-12-15追加、はまさんの決定。テスト: invoiceTax.test.ts)
  *
- * ④請求一覧CSVは使わず、3拠点とも①②③で取り込む。消費税は③の請求書(請求番号)ごとに
- * 「(小計 − 非課税) × 10% の切り捨て」で出し、その請求書の②の行に課税額(請求額 − 非課税)の比で分ける
+ * ④請求一覧CSVは使わず、3拠点とも①②③で取り込む。消費税は請求書(請求番号)ごとに
+ * 「(②の請求額 − ③の非課税) × 10% の切り捨て」で出し、その請求書の②の行に課税額(請求額 − 非課税)の比で分ける
  * (円未満切り捨て、端数は課税額が一番大きい行。calculator.tsのallocateByGuide)。行のconsumptionTaxに入れ、
  * calculator.tsが税込額 = 請求額(立替金を除く) + consumptionTax にする。スタナビの請求書の実際の消費税とのずれは許容する(はまさんの判断)。
  * CSV取込み前の確認画面(csvImportCheck.ts)からだけ使う。過去実績Excel取込みの月は今までどおり行ごとの換算(toIncTax)。
+ * ★2026-12-15変更(はまさんの承認、案A): 当初は③の小計を元にしていたが、内税の交通費(三菱電機システム・浄化槽協会・電通プロモーション)は
+ * ③の小計に税込で入り、②には税抜(÷1.1)で入るため、③の小計では内税の消費税にもう一度税が掛かる。スタナビの請求一覧の消費税は②を元にした額と
+ * 一致する(四国2026-07の請求No …5697: 課税売上1,648,781円 = ②の請求額 − 非課税、消費税164,878円)ので、②の請求額を元にする。
  */
 import type { BillingRow, InvoicePrintRow } from '../types';
 import { allocateByGuide } from './calculator';
@@ -51,7 +54,7 @@ export function applyInvoiceConsumptionTax(billingRows: BillingRow[], invoiceRow
       return;
     }
     const tax = invoiceConsumptionTax(
-      invs.reduce((s, i) => s + (i.subtotal || 0) - (i.nonTaxableAmount || 0), 0),
+      idxs.reduce((s, i) => s + (out[i].billingAmountExTax || 0), 0) - invs.reduce((s, i) => s + (i.nonTaxableAmount || 0), 0),
       taxRate
     );
     // 行の課税額(比の目安): 行に非課税の額が無ければ、同じ請求書の同じ受注番号の③の非課税を引く

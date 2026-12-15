@@ -256,7 +256,7 @@ test('④請求一覧CSVをカードに入れたら、今は使わないと分�
   assert.ok(p.blockers.some((b) => b.includes('④請求一覧CSV(今は使いません)')), JSON.stringify(p.blockers));
 });
 
-test('請求行に、③の請求書ごとの消費税(小計の10%の切り捨て)を付ける(3拠点とも)', () => {
+test('請求行に、請求書ごとの消費税((②の請求額−③の非課税)の10%の切り捨て)を付ける(3拠点とも)', () => {
   const p = buildCsvImportPreview(
     [
       f('payroll', '給与計算.csv', payroll()),
@@ -267,5 +267,5 @@ test('請求行に、③の請求書ごとの消費税(小計の10%の切り捨�
     noData
   );
   assert.deepEqual(p.rows.billingRows?.map((b) => b.consumptionTax), [28000, 21000]);
-  assert.ok(p.notes.some((n) => n.includes('③の請求書ごと') && n.includes('2枚・消費税 ¥49,000')));
+  assert.ok(p.notes.some((n) => n.includes('請求書ごと') && n.includes('2枚・消費税 ¥49,000')));
 });
