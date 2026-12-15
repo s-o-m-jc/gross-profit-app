@@ -14,7 +14,7 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import { UploadCloud, FilePlus, Download, CheckCircle, AlertTriangle, XCircle, Undo2, X, ClipboardCheck } from 'lucide-react';
-import { SAMPLE_PAYROLL_CSV, SAMPLE_BILLING_CSV, SAMPLE_INVOICE_PRINT_CSV, SAMPLE_INVOICE_LIST_CSV } from '../utils/sampleData';
+import { SAMPLE_PAYROLL_CSV, SAMPLE_BILLING_CSV, SAMPLE_INVOICE_PRINT_CSV } from '../utils/sampleData';
 import { PayrollRow, BillingRow, InvoicePrintRow, ReferralFeeRow } from '../types';
 import { CompanyId, COMPANIES } from '../config/companies';
 import { MonthlyDataState } from '../utils/monthlyData';
@@ -86,7 +86,6 @@ export const CsvUploader: React.FC<CsvUploaderProps> = ({
   const payrollInputRef = useRef<HTMLInputElement>(null);
   const billingInputRef = useRef<HTMLInputElement>(null);
   const invoiceInputRef = useRef<HTMLInputElement>(null);
-  const invoiceListInputRef = useRef<HTMLInputElement>(null);
 
   // ドラッグ&ドロップ中、どのカードの上にファイルがドラッグされているかのハイライト表示用
   const [dragOverId, setDragOverId] = useState<CsvCardKind | null>(null);
@@ -149,7 +148,7 @@ export const CsvUploader: React.FC<CsvUploaderProps> = ({
     document.body.removeChild(link);
   };
 
-  // カードの設定。④(請求一覧CSV)は、この配列に1件足せば4枚目として並ぶ
+  // カードの設定(3拠点とも①②③。★2026-12-15 はまさんの判断で④請求一覧CSVのカードを外した。カードを足すときは、この配列に1件足す)
   const items: {
     id: CsvCardKind;
     title: string;
@@ -192,7 +191,7 @@ export const CsvUploader: React.FC<CsvUploaderProps> = ({
     {
       id: 'invoice',
       title: '③ 請求書印刷 CSV',
-      required: false,
+      required: REQUIRED_CSV_CARDS[selectedCompanyId].includes('invoice'),
       multiple: true,
       count: invoiceRows.length,
       ref: invoiceInputRef,
@@ -201,20 +200,6 @@ export const CsvUploader: React.FC<CsvUploaderProps> = ({
       color: 'border-purple-200 bg-purple-50/50 hover:bg-purple-50',
       iconColor: 'text-purple-600',
       guide: '③請求書印刷CSV を、ここに入れてね。15日締・20日締・末締の3つを、まとめて選んでください。',
-    },
-    // ★2026-11-26追加: ④請求一覧CSV(松山だけ必須。請求書ごとの消費税に使う。データとしては保存しない)
-    {
-      id: 'invoiceList',
-      title: '④ 請求一覧 CSV',
-      required: REQUIRED_CSV_CARDS[selectedCompanyId].includes('invoiceList'),
-      multiple: false,
-      count: 0,
-      ref: invoiceListInputRef,
-      sampleContent: SAMPLE_INVOICE_LIST_CSV,
-      sampleName: '請求一覧_サンプル_202604.csv',
-      color: 'border-amber-200 bg-amber-50/50 hover:bg-amber-50',
-      iconColor: 'text-amber-600',
-      guide: '④請求一覧CSV を、ここに入れてね。Excelの『売上ＣＳＶから』に貼っているものです。',
     },
   ];
 
@@ -271,9 +256,7 @@ export const CsvUploader: React.FC<CsvUploaderProps> = ({
                   </span>
 
                   {/* ★2026-09-02: 総件数の表示は不要との判断で削除。読み込み済みかどうかのチェックマークのみ残す。 */}
-                  {item.id === 'invoiceList' ? (
-                    <span className="text-[10px] text-slate-400 font-medium">{item.required ? '松山は必須' : '使わない拠点'}</span>
-                  ) : item.count > 0 ? (
+                  {item.count > 0 ? (
                     <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
                       <CheckCircle className="w-3 h-3" />
                       <span>読み込み済み</span>

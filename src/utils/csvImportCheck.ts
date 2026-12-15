@@ -13,13 +13,14 @@
  *   松山は8桁で3から始まる(3000…)、四国はスタッフ番号が6桁以下(請求Noは8桁で1から始まる、例: 10031190)。
  */
 import Papa from 'papaparse';
-import { PayrollRow, BillingRow, InvoicePrintRow, InvoiceListRow, ReferralFeeRow } from '../types';
+import { PayrollRow, BillingRow, InvoicePrintRow, ReferralFeeRow } from '../types';
 import { extractCsvReferralFees, markReimbursementsByPayroll, KnownStaff } from './csvImportRules';
 import { PAYROLL_TRANSPORT_COLUMNS } from '../config/payrollColumns';
 import { employerEmploymentInsuranceRate } from '../config/employmentInsuranceRates';
 import { CSV_CHECK_CHILD_CONTRIBUTION_RATES, CSV_CHECK_WORKERS_COMP_RATES, workersCompRate } from '../config/socialInsuranceCheck';
 import { expectCsvSocialInsurance } from './socialInsuranceExpected';
-import { parseInvoiceListCsv, applyMatsuyamaCsvRules } from './matsuyamaCsvImport';
+import { applyMatsuyamaCsvRules } from './matsuyamaCsvImport';
+import { applyInvoiceConsumptionTax } from './invoiceTax';
 import { CompanyId, COMPANIES } from '../config/companies';
 import { MonthlyDataState, MonthlyCategory } from './monthlyData';
 import {
@@ -30,16 +31,19 @@ import {
   extractMonthFromFileName,
 } from './csvParser';
 
-/** カードの種類。④請求一覧CSVは2026-11-26追加(松山だけ必須。請求書ごとの消費税に使い、データとしては保存しない) */
-export type CsvCardKind = 'payroll' | 'billing' | 'invoice' | 'invoiceList';
-/** 中身から判定したファイルの種類 */
-export type DetectedCsvKind = CsvCardKind | 'unknown';
+/** カードの種類(3拠点とも①②③) */
+export type CsvCardKind = 'payroll' | 'billing' | 'invoice';
+/**
+ * 中身から判定したファイルの種類。★2026-12-15: ④請求一覧CSV(2026-11-26〜12-15は松山だけ必須)は使わなくなったが、
+ * 間違えてカードに入れたときに分かるよう、判定だけは残す
+ */
+export type DetectedCsvKind = CsvCardKind | 'invoiceList' | 'unknown';
 
 export const CSV_KIND_LABEL: Record<DetectedCsvKind, string> = {
   payroll: '①給与計算書印刷CSV',
   billing: '②請求支払一覧表印刷CSV',
   invoice: '③請求書印刷CSV',
-  invoiceList: '④請求一覧CSV',
+  invoiceList: '④請求一覧CSV(今は使いません)',
   unknown: '判定できない形式',
 };
 
@@ -48,17 +52,16 @@ export const CSV_CARD_FULL_LABEL: Record<CsvCardKind, string> = {
   payroll: '①給与計算書印刷CSV',
   billing: '②請求支払一覧表印刷CSV',
   invoice: '③請求書印刷CSV(15日締・20日締・末締)',
-  invoiceList: '④請求一覧CSV',
 };
 
 /**
  * 拠点ごとに、1回の取込みでそろっていなければならないカード(★2026-11-26 はまさんの判断)。
- * 松山は①②③④(④で請求書ごとの消費税を使う。matsuyamaCsvImport.ts)、四国・大阪は①②③。
+ * ★2026-12-15(はまさんの判断): ④請求一覧CSVは使わない。3拠点とも①②③(消費税は③の請求書ごとに計算する。utils/invoiceTax.ts)。
  */
 export const REQUIRED_CSV_CARDS: Record<CompanyId, CsvCardKind[]> = {
   shikoku: ['payroll', 'billing', 'invoice'],
   osaka: ['payroll', 'billing', 'invoice'],
-  matsuyama: ['payroll', 'billing', 'invoice', 'invoiceList'],
+  matsuyama: ['payroll', 'billing', 'invoice'],
 };
 
 export interface PendingCsvFile {
@@ -134,8 +137,7 @@ export function formatMonthJa(month: string): string {
   return m ? `${m[1]}年${parseInt(m[2], 10)}月` : month;
 }
 
-// ④は保存しない(取込み時に請求行の税込額へ反映するだけ)ので、置き換わるカテゴリは無い
-const CARD_CATEGORY: Partial<Record<CsvCardKind, MonthlyCategory>> = {
+const CARD_CATEGORY: Record<CsvCardKind, MonthlyCategory> = {
   payroll: 'payrollRows',
   billing: 'billingRows',
   invoice: 'invoiceRows',
@@ -222,7 +224,6 @@ export function buildCsvImportPreview(
   const payrollFile = files.find((f) => f.card === 'payroll');
   const billingFile = files.find((f) => f.card === 'billing');
   const invoiceFiles = files.filter((f) => f.card === 'invoice');
-  const invoiceListFile = files.find((f) => f.card === 'invoiceList');
   const checks: CsvImportPreview['checks'] = [];
   const notes: string[] = [];
 
@@ -280,7 +281,6 @@ export function buildCsvImportPreview(
     : undefined;
   const billingRows = billingFile ? parseBillingCsv(billingFile.text, billingFile.fileName) : undefined;
   const invoiceRows = invoiceFiles.length > 0 ? invoiceFiles.flatMap((f) => parseInvoicePrintCsv(f.text, f.fileName)) : undefined;
-  const invoiceListRows: InvoiceListRow[] | undefined = invoiceListFile ? parseInvoiceListCsv(invoiceListFile.text) : undefined;
 
   // 対象年月
   const monthBasis: string[] = [];
@@ -370,20 +370,6 @@ export function buildCsvImportPreview(
     }
   }
 
-  // ④の請求日の月(①から決めた対象年月と違えば止める)
-  if (invoiceListFile && invoiceListRows && targetMonth) {
-    const months = unique(invoiceListRows.map((r) => r.invoiceDate.slice(0, 7)).filter(Boolean));
-    if (invoiceListRows.length === 0) {
-      blockers.push(`④「${invoiceListFile.fileName}」から請求書を読めませんでした(請求No・請求日・消費税・請求合計額の列を確かめてください)。`);
-    } else if (months.length !== 1 || months[0] !== targetMonth) {
-      blockers.push(
-        `④の請求日の月(${months.map(formatMonthJa).join('・') || '読めない'})が、①から決めた対象年月(${formatMonthJa(targetMonth)})と違います。同じ月のファイルを選んでください。`
-      );
-    } else {
-      monthBasis.push(`④の請求日がすべて${formatMonthJa(targetMonth)}`);
-    }
-  }
-
   // 検算1: ①の非課税の支給(総支給額 − 社保合計額 − 課税対象額)と、読めた交通費+立替金など(1円でも違えば警告)
   if (payrollFile && payrollRows) {
     const { headers } = parseRaw(payrollFile.text);
@@ -454,40 +440,11 @@ export function buildCsvImportPreview(
     }
   }
 
-  // 検算3: ④の請求書(売上(課税)+売上(非課税))と、②の請求額・③の小計(請求Noごと)
-  if (invoiceListRows && billingRows) {
-    const billByNo = new Map<string, number>();
-    billingRows.forEach((b) => billByNo.set(norm(b.billingNo), (billByNo.get(norm(b.billingNo)) || 0) + (b.billingAmountExTax || 0)));
-    const subByNo = new Map<string, number>();
-    (invoiceRows ?? []).forEach((i) => subByNo.set(norm(i.billingNo), (subByNo.get(norm(i.billingNo)) || 0) + (i.subtotal || 0)));
-    const listNos = new Set(invoiceListRows.map((r) => r.billingNo));
-    const notInList = [...billByNo.keys()].filter((k) => k && !listNos.has(k)).length;
-    const notInBilling = invoiceListRows.filter((r) => !billByNo.has(r.billingNo)).length;
-    const amountOff = invoiceListRows.filter((r) => {
-      const sales = r.taxableAmount + r.nonTaxableAmount;
-      return billByNo.has(r.billingNo) && (billByNo.get(r.billingNo) !== sales || (!!invoiceRows && subByNo.get(r.billingNo) !== sales));
-    }).length;
-    const totalOff = invoiceListRows.filter((r) => r.taxableAmount + r.nonTaxableAmount + r.consumptionTax !== r.totalAmount).length;
-    const ok = notInList + notInBilling + amountOff + totalOff === 0;
-    const total = invoiceListRows.reduce((s, r) => s + r.totalAmount, 0);
-    const tax = invoiceListRows.reduce((s, r) => s + r.consumptionTax, 0);
-    checks.push({
-      label: '④の請求合計額と、②③の合計(請求Noごと)',
-      ok,
-      detail:
-        `④ ${invoiceListRows.length}枚・請求合計額 ¥${total.toLocaleString()}(うち消費税 ¥${tax.toLocaleString()})` +
-        (ok
-          ? '。②の請求額・③の小計と、すべての請求書で一致'
-          : `。②③と合わない請求書 ${amountOff}枚・②に無い請求書 ${notInBilling}枚・④に無い②の請求No ${notInList}件・請求合計額が課税+非課税+消費税と合わない請求書 ${totalOff}枚`),
-    });
-    if (!ok) warnings.push('④の請求書が②③と合いません(「検算」を見てください)。④に無い請求書の行は、税込額を今までの計算で出します。');
-  }
-
-  // 松山の規則(交通費・2行のまとめ・立替金・④の消費税。utils/matsuyamaCsvImport.ts)
+  // 松山の規則(交通費・2行のまとめ・立替金。utils/matsuyamaCsvImport.ts)
   let outBillingRows = billingRows;
   let outInvoiceRows = invoiceRows;
   if (selectedCompanyId === 'matsuyama' && billingRows && invoiceRows) {
-    const r = applyMatsuyamaCsvRules(payrollRows ?? [], billingRows, invoiceRows, invoiceListRows ?? []);
+    const r = applyMatsuyamaCsvRules(payrollRows ?? [], billingRows, invoiceRows);
     outBillingRows = r.billingRows;
     outInvoiceRows = r.invoiceRows;
     if (r.mergedGroups.length > 0) {
@@ -496,7 +453,6 @@ export function buildCsvImportPreview(
       );
     }
     notes.push('請求交通費は③の「交通費－金額」+「課税１－金額」です。');
-    if (invoiceListRows?.length) notes.push('税込額は、④の請求書ごとの消費税を、その請求書の行に課税額の比で分けて出します。');
     warnings.push(...r.warnings);
   }
 
@@ -524,6 +480,21 @@ export function buildCsvImportPreview(
       referralFeeRows = r.rows;
       notes.push(...r.notes);
       warnings.push(...r.warnings);
+    }
+  }
+
+  // ★2026-12-15(はまさんの決定): 消費税は③の請求書(請求番号)ごとに「(小計 − 非課税) × 10%の切り捨て」で出し、その請求書の行に課税額の比で分ける
+  // (3拠点とも。utils/invoiceTax.ts)。スタナビの請求書の実際の消費税とのずれは許容する
+  if (outBillingRows && outInvoiceRows) {
+    const r = applyInvoiceConsumptionTax(outBillingRows, outInvoiceRows);
+    outBillingRows = r.billingRows;
+    notes.push(
+      `税込額は、③の請求書ごとに「(小計 − 非課税) × 10%の切り捨て」で出した消費税を、その請求書の行に課税額の比で分けて出します(${r.invoiceCount}枚・消費税 ¥${r.totalTax.toLocaleString()})。`
+    );
+    if (r.missingBillingNos.length > 0) {
+      warnings.push(
+        `②の請求No ${r.missingBillingNos.join('・')} は③に請求書が無いため、その行の税込額は行ごとの換算(課税分 × 1.1)にします。`
+      );
     }
   }
 

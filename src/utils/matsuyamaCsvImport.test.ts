@@ -1,13 +1,13 @@
 /**
  * 松山のCSV直接取込みの規則のテスト(npm test)。ダミーのCSV・行だけを使う(実データは使わない)。
- * 2026-11-26: ①の交通費の列(拠点ごと)、③の交通費+課税１、受注が分かれた契約のまとめ、立替金、④の請求書ごとの消費税。
+ * 2026-11-26: ①の交通費の列(拠点ごと)、③の交通費+課税１、受注が分かれた契約のまとめ、立替金。
+ * (④の請求書ごとの消費税は2026-12-15にやめた。③の請求書ごとの消費税のテストは invoiceTax.test.ts)
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePayrollCsv, parseInvoicePrintCsv } from './csvParser';
 import { PAYROLL_TRANSPORT_COLUMNS } from '../config/payrollColumns';
-import { parseInvoiceListCsv, applyMatsuyamaCsvRules, normalizeDate } from './matsuyamaCsvImport';
-import { calculateGrossProfit } from './calculator';
+import { applyMatsuyamaCsvRules } from './matsuyamaCsvImport';
 import { BillingRow, InvoicePrintRow, PayrollRow } from '../types';
 
 const head = (cols: string[]) => cols.join(',');
@@ -44,19 +44,6 @@ test('③の課税１－金額と小計を読む', () => {
   assert.equal(i.taxable1Amount, 613);
   assert.equal(i.subtotal, 160713);
   assert.equal(i.transportAmount, 100);
-});
-
-test('④請求一覧CSVを読む(請求日はスラッシュ・ハイフン・Excelのシリアル値)', () => {
-  const csv = `${head(['ｸﾗｲｱﾝﾄ番号', '請求先部署番号', 'クライアント名', '請求先部署名', '請求日', '請求No', '売上(課税)', '売上(非課税)', '消費税', '請求合計額'])}
-30000010,1,A,B,2026/07/31,30007001,1000,-10,100,1090
-,,,,,,,,,
-`;
-  const rows = parseInvoiceListCsv(csv);
-  assert.deepEqual(rows, [
-    { billingNo: '30007001', invoiceDate: '2026-07-31', taxableAmount: 1000, nonTaxableAmount: -10, consumptionTax: 100, totalAmount: 1090 },
-  ]);
-  assert.equal(normalizeDate('2026-7-5'), '2026-07-05');
-  assert.equal(normalizeDate(46234), '2026-07-31');
 });
 
 const bill = (o: Partial<BillingRow>): BillingRow =>
@@ -136,58 +123,4 @@ test('立替金: ①の立替金の欄と同額の③の非課税だけを立替
     r.billingRows.map((b) => [b.nonTaxableAmount, b.reimbursementAmount]),
     [[5000, 5000], [4000, undefined]]
   );
-});
-
-test('④の請求書ごとの消費税を、課税額の比で行に分ける(端数は課税額が一番大きい行)。④が無ければ税込額は付けない', () => {
-  const billings = [
-    bill({ staffNo: '30000001', orderNo: '31000001', billingAmountExTax: 100001 }),
-    bill({ staffNo: '30000002', orderNo: '31000002', billingAmountExTax: 200002 }),
-    bill({ staffNo: '30000003', orderNo: '31000003', billingAmountExTax: 50000 }),
-  ];
-  const invoices = [
-    inv({ orderNo: '31000001', nonTaxableAmount: 0 }),
-    inv({ orderNo: '31000002', nonTaxableAmount: -3970 }),
-    inv({ orderNo: '31000003', nonTaxableAmount: 0 }),
-  ];
-  // 課税額(請求額−非課税): 100,001 / 203,972 / 50,000(合計353,973)。消費税は④の実額35,375(小計から計算した額35,397より少ない例)
-  const list = [{ billingNo: '30007001', invoiceDate: '2026-07-31', taxableAmount: 353973, nonTaxableAmount: -3970, consumptionTax: 35375, totalAmount: 385378 }];
-  const r = applyMatsuyamaCsvRules([], billings, invoices, list);
-  const taxes = r.billingRows.map((b) => (b.billingAmountIncTax || 0) - b.billingAmountExTax);
-  assert.equal(taxes.reduce((s, v) => s + v, 0), 35375);
-  const floors = [100001, 203972, 50000].map((t) => Math.floor((35375 * t) / 353973));
-  assert.deepEqual(taxes, [floors[0], 35375 - floors[0] - floors[2], floors[2]]);
-  // 請求行の税込額の合計 = ④の請求合計額
-  assert.equal(r.billingRows.reduce((s, b) => s + (b.billingAmountIncTax || 0), 0), 385378);
-  // 計算(calculator.ts)はこの税込額をそのまま使う
-  const results = calculateGrossProfit([], r.billingRows, r.invoiceRows);
-  assert.equal(results.reduce((s, x) => s + x.billingAmountIncTax, 0), 385378);
-  // ④が無ければ税込額は付けない(今までの計算)
-  assert.ok(applyMatsuyamaCsvRules([], billings, invoices).billingRows.every((b) => b.billingAmountIncTax === undefined));
-  // ④に無い請求書は警告して今までの計算
-  const other = applyMatsuyamaCsvRules([], billings, invoices, [{ ...list[0], billingNo: '39999999' }]);
-  assert.ok(other.warnings.some((w) => w.includes('30007001')));
-  assert.ok(other.billingRows.every((b) => b.billingAmountIncTax === undefined));
-});
-
-test('立替金のある行の税込額は、立替金を除いた額にする(売上から除くため)', () => {
-  const r = applyMatsuyamaCsvRules(
-    [pay({ reimbursement: 5000 })],
-    [bill({ orderNo: '31000001', billingAmountExTax: 105000, paymentAmount: 85000 })],
-    [inv({ orderNo: '31000001', nonTaxableAmount: 5000 })],
-    [{ billingNo: '30007001', invoiceDate: '2026-07-31', taxableAmount: 100000, nonTaxableAmount: 5000, consumptionTax: 10000, totalAmount: 115000 }]
-  );
-  const [res] = calculateGrossProfit([pay({ paymentAmount: 85000, reimbursement: 5000 })], r.billingRows, r.invoiceRows);
-  assert.equal(res.billingAmountExTax, 100000);
-  assert.equal(res.billingAmountIncTax, 110000);
-  assert.equal(res.paymentAmount, 80000);
-});
-
-test('計算: 同じ契約の重複行をまとめるとき、税込額を持つ行は税込額も合計する(持たない行は今までどおり)', () => {
-  const rows = [
-    bill({ orderNo: '31000001', orderName: '事務', billingAmountExTax: 1000, billingAmountIncTax: 1099 }),
-    bill({ orderNo: '31000002', orderName: '事務', billingAmountExTax: 2000, billingAmountIncTax: 2199 }),
-  ];
-  assert.equal(calculateGrossProfit([], rows)[0].billingAmountIncTax, 3298);
-  const plain = rows.map(({ billingAmountIncTax: _x, ...r }) => r as BillingRow);
-  assert.equal(calculateGrossProfit([], plain)[0].billingAmountIncTax, 3300);
 });

@@ -209,9 +209,13 @@ function mergeDuplicateBillingRows(billings: BillingRow[]): MergedBillingRow[] {
     merged.push({
       ...base,
       billingAmountExTax: rows.reduce((s, r) => s + r.billingAmountExTax, 0),
-      // ★2026-11-26追加: 税込額を持つ行(松山のCSV取込みで④の消費税を付けた行)は税込額も合計する(持たない行は今までどおり計算)
+      // ★2026-11-26追加: 税込額を持つ行(松山のCSV取込みで④の消費税を付けた行。④は2026-12-15にやめた)は税込額も合計する(持たない行は今までどおり計算)
       billingAmountIncTax: rows.some((r) => r.billingAmountIncTax)
         ? rows.reduce((s, r) => s + (r.billingAmountIncTax || 0), 0)
+        : undefined,
+      // ★2026-12-15追加: CSV取込みで請求書ごとの消費税を分けた行は、消費税も合計する
+      consumptionTax: rows.some((r) => r.consumptionTax !== undefined)
+        ? rows.reduce((s, r) => s + (r.consumptionTax || 0), 0)
         : undefined,
       paymentAmount: rows.reduce((s, r) => s + r.paymentAmount, 0),
       socialInsuranceBilling: rows.reduce((s, r) => s + r.socialInsuranceBilling, 0),
@@ -572,9 +576,13 @@ export function calculateGrossProfit(
     // 請求金額 (税抜)
     // ★2026-11-12修正: 立替金を除いた額。残る非課税欄の額(相殺・休業手当など)には税を掛けない(toIncTax参照)
     const billingAmountExTax = (billing.billingAmountExTax || 0) - reimbursementAmount;
+    // ★2026-12-15(はまさんの決定): CSV取込みの月は、③の請求書ごとの消費税をこの行に分けた額(consumptionTax、utils/invoiceTax.ts)を足す。
+    // billingAmountIncTaxは、2026-11-26〜12-15に松山の④請求一覧CSVで付けていた税込額(保存済みの行のため残す)
     const billingAmountIncTax =
-      billing.billingAmountIncTax ||
-      toIncTax(billingAmountExTax, (billing.nonTaxableAmount || 0) - reimbursementAmount, taxRate);
+      billing.consumptionTax !== undefined
+        ? billingAmountExTax + billing.consumptionTax
+        : billing.billingAmountIncTax ||
+          toIncTax(billingAmountExTax, (billing.nonTaxableAmount || 0) - reimbursementAmount, taxRate);
 
     // 粗利益（税抜）＝ 請求額 − 支払額(請求CSV由来) − 社保負担額(請求CSV由来) − 退職金
     // ★2026-10-05修正(はまさんの指摘、松山2025-01 松尾 夏葵さんの駐車場代の調査で判明): 駐車場代(給与の「駐車場手当」)は

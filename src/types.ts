@@ -146,6 +146,10 @@ export interface BillingRow {
   // 取り込んだ請求行は'csv'(App.tsx handleCsvBatchImport)。印が無い行(過去実績Excel取込み・それより前の取込み)は「Excel」とみなす。
   // 社保差異アラートの式を分けるのに使う(calculator.ts。'csv'の月は確認画面の検算と同じ式、utils/socialInsuranceExpected.ts)。
   importSource?: 'csv';
+  // ★2026-12-15追加(はまさんの決定): この行の消費税。CSV取込み(確認画面)で、③の請求書(請求番号)ごとに「(小計 − 非課税) × 10%の切り捨て」を
+  // その請求書の行に課税額の比で分けたもの(utils/invoiceTax.ts)。あれば税込額 = 請求額(立替金を除く) + この額(calculator.ts)。
+  // 無い行(過去実績Excel取込みの月)は今までどおり行ごとの換算(toIncTax)
+  consumptionTax?: number;
   workHours: number;           // 請求稼働時間 (このCSVには存在しないことが多く0になりうる)
   unitPrice: number;           // 契約時間単価 (同上、0になりうる)
   // ★2026-10-06: 松山も請求支払一覧の副表の「支給単価」をpayUnitPriceに持つ(excelImport.ts applyMatsuyamaUnitPrices)。
@@ -212,19 +216,6 @@ export interface InvoicePrintRow {
   // ★2026-11-26追加: 「課税１－金額」(松山は定額交通費の日割りをここで請求している。matsuyamaCsvImport.ts)と「小計」
   taxable1Amount?: number;
   subtotal?: number;
-}
-
-/**
- * ④請求一覧CSV(スタナビ「請求管理」→「請求一覧印刷」。松山のExcelの「売上ＣＳＶから」に貼っているもの)の1行=請求書1枚。
- * ★2026-11-26追加: 請求書ごとの消費税をそのまま使うため(matsuyamaCsvImport.ts)。保存はせず、取込み時に請求行の税込額へ反映する。
- */
-export interface InvoiceListRow {
-  billingNo: string;
-  invoiceDate: string;      // 請求日(YYYY-MM-DD)
-  taxableAmount: number;    // 売上(課税)
-  nonTaxableAmount: number; // 売上(非課税)
-  consumptionTax: number;   // 消費税
-  totalAmount: number;      // 請求合計額
 }
 
 // 退職金データレコード (★2026-08-26: CSV取込から手入力フォームに変更。休業分補償等と同じく
